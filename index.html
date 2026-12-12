@@ -108,6 +108,18 @@
   .tile{ background:var(--surface); border-radius:var(--r); padding:16px 16px 14px; display:flex; flex-direction:column; gap:12px; }
   .tile-head{ display:flex; align-items:center; gap:10px; min-width:0; }
   .tile-name{ font-weight:600; font-size:15px; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .memo-btn{
+    flex:none; border:1px solid var(--line); background:var(--surface-2); color:var(--ink-2);
+    border-radius:999px; padding:3px 10px; font-size:11.5px; font-weight:600; white-space:nowrap;
+  }
+  .memo-btn.no-memo{ color:var(--muted); font-weight:500; }
+  .memo-btn[aria-expanded="true"]{ color:var(--accent); border-color:color-mix(in srgb, var(--accent) 45%, transparent); background:color-mix(in srgb, var(--accent) 10%, transparent); }
+  .memo-box{
+    background:var(--surface-2); border-radius:12px; padding:12px 14px; font-size:14px; line-height:1.65;
+    color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; word-break:keep-all;
+  }
+  .memo-box.no-memo{ white-space:normal; color:var(--muted); font-size:13px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+  .memo-box .btn{ padding:6px 12px; font-size:12.5px; }
 
   .chipcard{ width:34px; height:22px; border-radius:4px; flex:none; position:relative; background:var(--c, #3a2d9c); }
   .chipcard::before{ content:""; position:absolute; left:5px; top:6px; width:8px; height:7px; border-radius:1.5px; background:rgba(255,236,170,.85); }
@@ -422,6 +434,19 @@
   }
   function orderKey(){ return homeOrder().map(function(c){ return c.id; }).join(','); }
 
+  // Benefit-condition note (the memo from Settings), opened inside the card.
+  var openMemo = {};
+  function hasMemo(card){ return !!(card.memo && card.memo.trim()); }
+  function memoButton(card){
+    return '<button class="memo-btn' + (hasMemo(card) ? '' : ' no-memo') + '" type="button" data-act="memo" aria-controls="memo-' + card.id + '" aria-expanded="' + !!openMemo[card.id] + '">혜택 조건</button>';
+  }
+  function memoBox(card){
+    var inner = hasMemo(card)
+      ? esc(card.memo.trim())
+      : '<span>아직 적어 둔 혜택 조건이 없어요.</span><button class="btn" type="button" data-act="memo-edit">설정에서 쓰기</button>';
+    return '<div class="memo-box' + (hasMemo(card) ? '' : ' no-memo') + '" id="memo-' + card.id + '"' + (openMemo[card.id] ? '' : ' hidden') + '>' + inner + '</div>';
+  }
+
   function renderHome(){
     var html = '';
     if(monthChanged){
@@ -435,7 +460,9 @@
     homeOrder().forEach(function(card){
       var b = tileBody(card);
       html += '<article class="tile" data-id="' + card.id + '" style="--c:' + card.color + '">' +
-        '<div class="tile-head"><span class="chipcard"></span><span class="tile-name">' + esc(card.name || '카드') + '</span><span data-slot="pill">' + b.pill + '</span></div>' +
+        '<div class="tile-head"><span class="chipcard"></span><span class="tile-name">' + esc(card.name || '카드') + '</span>' +
+          memoButton(card) + '<span data-slot="pill">' + b.pill + '</span></div>' +
+        memoBox(card) +
         '<div data-slot="main">' + b.main + '</div>' +
         '<div class="usage-row">' +
           '<div class="money"><label for="u-' + card.id + '">사용금액</label>' +
@@ -512,8 +539,8 @@
           (card.fixed.length ? '<div class="fx-head"><span>항목</span><span>결제일</span><span>금액</span><span></span></div>' : '') +
           '<div class="fx-list">' + card.fixed.map(function(f){ return fxRow(card, f); }).join('') + '</div>' +
           '<div><button class="btn" type="button" data-act="fx-add">+ 고정지출 추가</button></div></div>' +
-        '<div class="group"><label class="lbl" for="m-' + card.id + '">사용 조건 메모</label>' +
-          '<textarea class="text" id="m-' + card.id + '" data-field="memo" placeholder="예: 전월 30만원 이상 시 통신비 1만원 할인">' + esc(card.memo) + '</textarea></div>' +
+        '<div class="group"><label class="lbl" for="m-' + card.id + '">혜택 조건 메모</label>' +
+          '<textarea class="text" id="m-' + card.id + '" data-field="memo" placeholder="예: 전월 30만원 이상 시 통신비 1만원 할인&#10;홈 화면의 혜택 조건 버튼을 누르면 이 내용이 보여요">' + esc(card.memo) + '</textarea></div>' +
         '<div class="panel-actions">' +
           '<button class="btn" type="button" data-act="up"' + (idx === 0 ? ' disabled' : '') + '>위로</button>' +
           '<button class="btn" type="button" data-act="down"' + (idx === state.cards.length - 1 ? ' disabled' : '') + '>아래로</button>' +
@@ -671,6 +698,21 @@
     var act = b.getAttribute('data-act');
     var panel = b.closest('.panel');
     var card = panel ? getCard(panel.getAttribute('data-id')) : null;
+
+    if(act === 'memo' || act === 'memo-edit'){
+      var tile = b.closest('.tile'); if(!tile) return;
+      var tid = tile.getAttribute('data-id');
+      if(act === 'memo'){
+        openMemo[tid] = !openMemo[tid];
+        b.setAttribute('aria-expanded', openMemo[tid]);
+        document.getElementById('memo-' + tid).hidden = !openMemo[tid];
+      } else {
+        openPanels[tid] = true; show('settings');
+        var ta = document.getElementById('m-' + tid);
+        if(ta){ ta.scrollIntoView({ block:'center' }); ta.focus({ preventScroll:true }); }
+      }
+      return;
+    }
 
     if(act === 'month-reset' || act === 'month-keep'){
       if(act === 'month-reset') state.cards.forEach(function(c){ c.usage = 0; });
