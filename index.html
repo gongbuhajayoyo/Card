@@ -150,6 +150,20 @@
   .tlabel.goal{ color:var(--ink); }
 
   .usage-row{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .money.total .sum{ flex:1; min-width:0; text-align:right; padding:11px 0; font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .money.total{ background:transparent; }
+  .parts{ display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
+  .part{ display:flex; flex-direction:column; gap:2px; min-width:0; background:var(--surface-2); border:1px solid var(--line); border-radius:12px; padding:8px 12px 6px; }
+  .part:focus-within{ border-color:var(--accent); }
+  .part .nm{ font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .part .in{ display:flex; align-items:center; gap:4px; }
+  .part input{ flex:1; min-width:0; border:0; background:transparent; outline:none; padding:2px 0; text-align:right; font-size:16px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .part .won{ font-size:13px; color:var(--ink-2); }
+  .pt-list{ display:flex; flex-direction:column; gap:8px; }
+  .pt{ display:grid; grid-template-columns:minmax(0,1fr) 28px; gap:6px; align-items:center; }
+  .pt input{ padding:9px 10px; font-size:14px; }
+  .pt .rm{ border:0; background:none; color:var(--muted); font-size:18px; line-height:1; padding:4px; }
+  .pt .rm:hover{ color:var(--over); }
   .money{
     display:flex; align-items:center; gap:6px; flex:1 1 100%; min-width:0;
     background:var(--surface-2); border:1px solid var(--line); border-radius:12px; padding:0 12px;
@@ -303,7 +317,7 @@
   function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
   function newCard(name, i){
-    return { id: uid(), name: name, color: COLORS[i % COLORS.length], tier1: 300000, tier2: null, tier3: null, targetTier: null, usage: 0, memo: '', fixed: [] };
+    return { id: uid(), name: name, color: COLORS[i % COLORS.length], tier1: 300000, tier2: null, tier3: null, targetTier: null, usage: 0, memo: '', fixed: [], parts: [] };
   }
   function migrate(s){
     s.cards.forEach(function(c, i){
@@ -313,8 +327,22 @@
       if(!c.color) c.color = COLORS[i % COLORS.length];
       c.fixed = c.fixed || [];
       c.fixed.forEach(function(f){ if(f.date === undefined) f.date = null; });
+      // One-time default: the MG 더나은 체크카드 is entered per spending item.
+      if(c.parts === undefined && /더나은/.test(c.name || '')) setParts(c, ['관리비', '간편결제', '쇼핑', '카페']);
+      if(!Array.isArray(c.parts)) c.parts = [];
+      if(c.parts.length) c.usage = partsSum(c);
     });
     return s;
+  }
+
+  // Spending items: when a card has them, its 사용금액 is their sum.
+  function hasParts(c){ return !!(c.parts && c.parts.length); }
+  function partsSum(c){ return (c.parts || []).reduce(function(t, p){ return t + (p.amount || 0); }, 0); }
+  function setParts(c, names){
+    c.parts = names.map(function(n){ return { id: uid(), name: n, amount: 0 }; });
+    // Keep what was already entered instead of silently dropping it.
+    if((c.usage || 0) > 0) c.parts.push({ id: uid(), name: '기타', amount: c.usage });
+    c.usage = partsSum(c);
   }
   function loadState(){
     try{
@@ -330,6 +358,8 @@
   var monthChanged = !!(state.month && state.month !== curMonth());
   if(!state.month){ state.month = curMonth(); save(); }
   if(monthChanged && !state.cards.some(function(c){ return (c.usage || 0) > 0; })){ state.month = curMonth(); monthChanged = false; save(); }
+
+  function clearUsage(c){ c.usage = 0; (c.parts || []).forEach(function(p){ p.amount = 0; }); }
 
   function getCard(id){ return state.cards.find(function(c){ return c.id === id; }); }
 
@@ -464,16 +494,30 @@
           memoButton(card) + '<span data-slot="pill">' + b.pill + '</span></div>' +
         memoBox(card) +
         '<div data-slot="main">' + b.main + '</div>' +
-        '<div class="usage-row">' +
-          '<div class="money"><label for="u-' + card.id + '">사용금액</label>' +
-          '<input id="u-' + card.id + '" data-usage="' + card.id + '" type="text" inputmode="numeric" autocomplete="off" value="' + fmt(card.usage) + '">' +
-          '<span class="won">원</span></div>' +
-        '</div>' +
+        usageHtml(card) +
       '</article>';
     });
     html += '</section>';
     html += '<div class="home-foot"><button class="textbtn" type="button" data-act="reset-all">사용금액 모두 0원으로</button></div>';
     view.innerHTML = html;
+  }
+
+  function usageHtml(card){
+    if(!hasParts(card)){
+      return '<div class="usage-row">' +
+        '<div class="money"><label for="u-' + card.id + '">사용금액</label>' +
+        '<input id="u-' + card.id + '" data-usage="' + card.id + '" type="text" inputmode="numeric" autocomplete="off" value="' + fmt(card.usage) + '">' +
+        '<span class="won">원</span></div>' +
+      '</div>';
+    }
+    return '<div class="usage-row"><div class="money total"><label>사용금액 합계</label>' +
+        '<span class="sum" data-slot="sum">' + fmt(card.usage) + '</span><span class="won">원</span></div></div>' +
+      '<div class="parts">' + card.parts.map(function(pt){
+        var id = 'p-' + card.id + '-' + pt.id;
+        return '<label class="part" for="' + id + '"><span class="nm">' + esc(pt.name || '항목') + '</span>' +
+          '<span class="in"><input id="' + id + '" data-part="' + pt.id + '" type="text" inputmode="numeric" autocomplete="off" placeholder="0" value="' + (pt.amount ? fmt(pt.amount) : '') + '">' +
+          '<span class="won">원</span></span></label>';
+      }).join('') + '</div>';
   }
 
   function refreshTile(card){
@@ -482,6 +526,8 @@
     var b = tileBody(card);
     tile.querySelector('[data-slot="pill"]').innerHTML = b.pill;
     tile.querySelector('[data-slot="main"]').innerHTML = b.main;
+    var sumEl = tile.querySelector('[data-slot="sum"]');
+    if(sumEl) sumEl.textContent = fmt(card.usage);
     document.getElementById('hero').innerHTML = heroHtml();
   }
 
@@ -539,6 +585,13 @@
           (card.fixed.length ? '<div class="fx-head"><span>항목</span><span>결제일</span><span>금액</span><span></span></div>' : '') +
           '<div class="fx-list">' + card.fixed.map(function(f){ return fxRow(card, f); }).join('') + '</div>' +
           '<div><button class="btn" type="button" data-act="fx-add">+ 고정지출 추가</button></div></div>' +
+        '<div class="group"><span class="lbl">사용금액 항목</span>' +
+          '<span class="hint">항목을 넣으면 홈 화면에서 항목별로 금액을 입력하고, 그 합계가 사용금액이 돼요. 항목을 모두 지우면 사용금액을 한 칸에 직접 입력해요.</span>' +
+          '<div class="pt-list">' + card.parts.map(function(pt){
+            return '<div class="pt" data-pt="' + pt.id + '"><input class="text" id="pn-' + card.id + '-' + pt.id + '" type="text" value="' + esc(pt.name) + '" placeholder="예: 쇼핑" aria-label="항목 이름">' +
+              '<button class="rm" type="button" data-act="pt-remove" aria-label="항목 삭제">×</button></div>';
+          }).join('') + '</div>' +
+          '<div><button class="btn" type="button" data-act="pt-add">+ 항목 추가</button></div></div>' +
         '<div class="group"><label class="lbl" for="m-' + card.id + '">혜택 조건 메모</label>' +
           '<textarea class="text" id="m-' + card.id + '" data-field="memo" placeholder="예: 전월 30만원 이상 시 통신비 1만원 할인&#10;홈 화면의 혜택 조건 버튼을 누르면 이 내용이 보여요">' + esc(card.memo) + '</textarea></div>' +
         '<div class="panel-actions">' +
@@ -639,6 +692,12 @@
       var c = getCard(uId); if(!c) return;
       c.usage = parseNum(t.value); save(); refreshTile(c); return;
     }
+    var ptId = t.getAttribute('data-part');
+    if(ptId){
+      var tc = getCard(t.closest('.tile').getAttribute('data-id')); if(!tc) return;
+      var pt = tc.parts.find(function(x){ return x.id === ptId; }); if(!pt) return;
+      pt.amount = parseNum(t.value); tc.usage = partsSum(tc); save(); refreshTile(tc); return;
+    }
     var panel = t.closest('.panel'); if(!panel) return;
     var card = getCard(panel.getAttribute('data-id')); if(!card) return;
     var field = t.getAttribute('data-field');
@@ -647,6 +706,11 @@
     else if(field && field.indexOf('tier') === 0){
       card[field] = parseTier(t.value);
       if(card.targetTier && !card['tier' + card.targetTier]) card.targetTier = null;
+    }
+    var ptEl = t.closest('.pt');
+    if(ptEl){
+      var pn = card.parts.find(function(x){ return x.id === ptEl.getAttribute('data-pt'); });
+      if(pn) pn.name = t.value;
     }
     var fxEl = t.closest('.fx');
     if(fxEl){
@@ -663,8 +727,10 @@
   view.addEventListener('focusout', function(e){
     var t = e.target;
     var uId = t.getAttribute('data-usage');
-    if(uId){
-      var c = getCard(uId); if(c) t.value = fmt(c.usage);
+    var ptId = t.getAttribute('data-part');
+    if(uId || ptId){
+      if(uId){ var c = getCard(uId); if(c) t.value = fmt(c.usage); }
+      else { var n = parseNum(t.value); t.value = n ? fmt(n) : ''; }
       // Re-sort only after typing ends, so a tile never jumps away mid-input.
       // Wait a tick so focus has moved; keep it on whichever field was tapped next.
       setTimeout(function(){
@@ -715,17 +781,21 @@
     }
 
     if(act === 'month-reset' || act === 'month-keep'){
-      if(act === 'month-reset') state.cards.forEach(function(c){ c.usage = 0; });
+      if(act === 'month-reset') state.cards.forEach(clearUsage);
       state.month = curMonth(); monthChanged = false; save(); renderHome();
       if(act === 'month-reset') toast('사용금액을 0원으로 바꿨어요');
       return;
     }
     if(act === 'reset-all'){
       if(!arm(b, '한 번 더 누르면 모두 0원이 돼요', 'reset-all')) return;
-      var snap = state.cards.map(function(c){ return { id:c.id, usage:c.usage }; });
-      state.cards.forEach(function(c){ c.usage = 0; }); save(); renderHome();
+      var snap = state.cards.map(function(c){ return { id:c.id, usage:c.usage, parts:c.parts.map(function(p){ return { id:p.id, amount:p.amount }; }) }; });
+      state.cards.forEach(clearUsage); save(); renderHome();
       toast('사용금액을 0원으로 바꿨어요', '되돌리기', function(){
-        snap.forEach(function(s){ var c = getCard(s.id); if(c) c.usage = s.usage; });
+        snap.forEach(function(s){
+          var c = getCard(s.id); if(!c) return;
+          s.parts.forEach(function(sp){ var p = c.parts.find(function(x){ return x.id === sp.id; }); if(p) p.amount = sp.amount; });
+          c.usage = hasParts(c) ? partsSum(c) : s.usage;
+        });
         save(); if(tab === 'home') renderHome();
       });
       return;
@@ -747,6 +817,18 @@
     if(act === 'toggle'){ openPanels[card.id] = !openPanels[card.id]; renderSettings(); return; }
     if(act === 'color'){ card.color = b.getAttribute('data-v'); save(); renderSettings(); return; }
     if(act === 'target'){ var v = b.getAttribute('data-v'); card.targetTier = v ? parseInt(v, 10) : null; save(); refreshPanelHead(card); return; }
+    if(act === 'pt-add'){
+      if(!hasParts(card)) setParts(card, ['']); else card.parts.push({ id: uid(), name: '', amount: 0 });
+      card.usage = partsSum(card); save(); renderSettings();
+      var last = card.parts.filter(function(x){ return x.name === ''; }).pop();
+      var pi = last && document.getElementById('pn-' + card.id + '-' + last.id); if(pi) pi.focus();
+      return;
+    }
+    if(act === 'pt-remove'){
+      var rid = b.closest('.pt').getAttribute('data-pt');
+      card.parts = card.parts.filter(function(x){ return x.id !== rid; });
+      card.usage = partsSum(card); save(); renderSettings(); return;
+    }
     if(act === 'fx-add'){
       var f = { id: uid(), name: '', date: null, amount: 0 };
       card.fixed.push(f); save(); renderSettings();
@@ -820,6 +902,9 @@
         tier1: tier(c.tier1 !== undefined ? c.tier1 : c.target), tier2: tier(c.tier2), tier3: tier(c.tier3),
         targetTier: t >= 1 && t <= 3 ? t : null,
         usage: Math.max(Math.round(Number(c.usage) || 0), 0), memo: String(c.memo || ''),
+        parts: Array.isArray(c.parts) ? c.parts.filter(function(p){ return p && typeof p === 'object'; }).map(function(p){
+          return { id: p.id ? String(p.id) : uid(), name: String(p.name || ''), amount: Math.max(Math.round(Number(p.amount) || 0), 0) };
+        }) : undefined,
         fixed: (Array.isArray(c.fixed) ? c.fixed : []).filter(function(f){ return f && typeof f === 'object'; }).map(function(f){
           return { id: f.id ? String(f.id) : uid(), name: String(f.name || ''), date: f.date == null || f.date === '' ? null : parseDay(f.date), amount: Math.max(Math.round(Number(f.amount) || 0), 0) };
         })
